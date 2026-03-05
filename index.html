@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>待办管理</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%231E40AF'/><path d='M9 16l5 5 9-10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.9/babel.min.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; }
+  input, select, button { font-family: inherit; }
+  ::selection { background: #BFDBFE; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useRef, useCallback } = React;
+
+/* ── constants ── */
+const PRIORITIES = [
+  { value: "high", label: "高", color: "#DC2626", bg: "#FEE2E2" },
+  { value: "medium", label: "中", color: "#D97706", bg: "#FEF3C7" },
+  { value: "low", label: "低", color: "#059669", bg: "#D1FAE5" },
+];
+const DEFAULT_CATS = ["工作", "个人", "学习", "健康", "其他"];
+const C = {
+  bg: "#F8FAFC", card: "#FFFFFF", pri: "#1E40AF", priL: "#3B82F6", priBg: "#EFF6FF",
+  txt: "#1E293B", txt2: "#64748B", bdr: "#E2E8F0", bdrH: "#CBD5E1",
+  red: "#DC2626", green: "#059669",
+};
+const LS_KEY = "todo_app_data";
+
+/* ── helpers ── */
+function fmtDate(d) {
+  if (!d) return "";
+  const dt = new Date(d + "T00:00:00");
+  const w = ["日","一","二","三","四","五","六"];
+  return `${dt.getMonth()+1}月${dt.getDate()}日 周${w[dt.getDay()]}`;
+}
+function daysUntil(d) {
+  if (!d) return null;
+  const t = new Date(); t.setHours(0,0,0,0);
+  return Math.ceil((new Date(d+"T00:00:00") - t) / 86400000);
+}
+function todayStr() { return new Date().toISOString().split("T")[0]; }
+
+/* ── small components ── */
+function DueBadge({ date }) {
+  if (!date) return null;
+  const days = daysUntil(date);
+  let text, bg, color;
+  if (days < 0) { text = `已逾期${-days}天`; bg = "#FEE2E2"; color = "#DC2626"; }
+  else if (days === 0) { text = "今天到期"; bg = "#FEF3C7"; color = "#D97706"; }
+  else if (days === 1) { text = "明天到期"; bg = "#FEF3C7"; color = "#D97706"; }
+  else if (days <= 7) { text = `${days}天后到期`; bg = "#EFF6FF"; color = "#1E40AF"; }
+  else { text = fmtDate(date); bg = "#F1F5F9"; color = "#64748B"; }
+  return <span style={{ fontSize:11, padding:"2px 8px", borderRadius:4, background:bg, color, fontWeight:500 }}>{text}</span>;
+}
+
+function PriorityDot({ priority }) {
+  const p = PRIORITIES.find(x => x.value === priority);
+  return p ? <span style={{ display:"inline-block", width:8, height:8, borderRadius:"50%", background:p.color, flexShrink:0, marginTop:6 }} title={p.label+"优先级"} /> : null;
+}
+
+function CatTag({ name }) {
+  return <span style={{ fontSize:11, padding:"2px 8px", borderRadius:4, background:C.priBg, color:C.pri, fontWeight:500 }}>{name}</span>;
+}
+
+function StatCard({ label, value, accent }) {
+  return (
+    <div style={{ flex:"1 1 0", minWidth:80, padding:"14px 16px", background:C.card, borderRadius:8, border:`1px solid ${C.bdr}`, textAlign:"center" }}>
+      <div style={{ fontSize:26, fontWeight:700, color:accent||C.pri }}>{value}</div>
+      <div style={{ fontSize:11, color:C.txt2, marginTop:2 }}>{label}</div>
+    </div>
+  );
+}
+
+/* ── TaskItem ── */
+function TaskItem({ task, onToggle, onDelete, onEdit }) {
+  const [editing, setEditing] = useState(false);
+  const [txt, setTxt] = useState(task.text);
+  const ref = useRef(null);
+  useEffect(() => { if (editing && ref.current) ref.current.focus(); }, [editing]);
+
+  const save = () => { if (txt.trim()) onEdit(task.id, { text: txt.trim() }); setEditing(false); };
+
+  return (
+    <div style={{
+      display:"flex", alignItems:"flex-start", gap:12, padding:"14px 16px",
+      background: task.done ? "#F8FAFC" : C.card, borderRadius:8,
+      border:`1px solid ${C.bdr}`, opacity: task.done ? 0.55 : 1, transition:"all .15s"
+    }}>
+      <button onClick={() => onToggle(task.id)} style={{
+        width:20, height:20, borderRadius:5, flexShrink:0, marginTop:2, cursor:"pointer",
+        border:`2px solid ${task.done ? C.green : C.bdrH}`,
+        background: task.done ? C.green : "transparent",
+        display:"flex", alignItems:"center", justifyContent:"center", transition:"all .15s"
+      }}>
+        {task.done && <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2.5 6L5 8.5L9.5 3.5" stroke="#fff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>}
+      </button>
+      <PriorityDot priority={task.priority} />
+      <div style={{ flex:1, minWidth:0 }}>
+        {editing ? (
+          <input ref={ref} value={txt} onChange={e => setTxt(e.target.value)}
+            onBlur={save} onKeyDown={e => { if (e.key==="Enter") save(); if (e.key==="Escape") { setTxt(task.text); setEditing(false); } }}
+            style={{ width:"100%", fontSize:14, border:`1px solid ${C.priL}`, borderRadius:4, padding:"4px 8px", outline:"none", fontFamily:"inherit" }}
+          />
+        ) : (
+          <div onDoubleClick={() => { if (!task.done) setEditing(true); }}
+            style={{ fontSize:14, color:task.done?C.txt2:C.txt, textDecoration:task.done?"line-through":"none", lineHeight:1.5, cursor:task.done?"default":"text", wordBreak:"break-word" }}>
+            {task.text}
+          </div>
+        )}
+        <div style={{ display:"flex", gap:6, marginTop:6, flexWrap:"wrap", alignItems:"center" }}>
+          {task.category && <CatTag name={task.category} />}
+          <DueBadge date={task.dueDate} />
+        </div>
+      </div>
+      <button onClick={() => onDelete(task.id)} title="删除"
+        style={{ background:"transparent", border:"none", color:C.txt2, cursor:"pointer", padding:4, borderRadius:4, fontSize:16, lineHeight:1, opacity:.4, transition:"opacity .15s" }}
+        onMouseEnter={e => e.currentTarget.style.opacity=1} onMouseLeave={e => e.currentTarget.style.opacity=.4}>✕</button>
+    </div>
+  );
+}
+
+/* ── App ── */
+function App() {
+  // Load from localStorage
+  const loadData = () => {
+    try {
+      const raw = localStorage.getItem(LS_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch {}
+    return null;
+  };
+  const saved = loadData();
+
+  const [tasks, setTasks] = useState(saved?.tasks || [
+    { id:1, text:"完成项目提案初稿", done:false, priority:"high", category:"工作", dueDate:todayStr() },
+    { id:2, text:"预约牙科检查", done:false, priority:"medium", category:"健康", dueDate:"" },
+    { id:3, text:"阅读《深度工作》第三章", done:true, priority:"low", category:"学习", dueDate:"" },
+  ]);
+  const [cats, setCats] = useState(saved?.cats || DEFAULT_CATS);
+
+  // Save to localStorage on change
+  useEffect(() => {
+    localStorage.setItem(LS_KEY, JSON.stringify({ tasks, cats }));
+  }, [tasks, cats]);
+
+  const [newText, setNewText] = useState("");
+  const [newPri, setNewPri] = useState("medium");
+  const [newCat, setNewCat] = useState("");
+  const [newDue, setNewDue] = useState("");
+  const [fCat, setFCat] = useState("全部");
+  const [fPri, setFPri] = useState("all");
+  const [fStat, setFStat] = useState("all");
+  const [search, setSearch] = useState("");
+  const [showForm, setShowForm] = useState(false);
+  const [newCatIn, setNewCatIn] = useState("");
+  const [showCatIn, setShowCatIn] = useState(false);
+  const inputRef = useRef(null);
+
+  useEffect(() => { if (showForm && inputRef.current) inputRef.current.focus(); }, [showForm]);
+
+  const addTask = () => {
+    if (!newText.trim()) return;
+    setTasks(p => [...p, { id:Date.now(), text:newText.trim(), done:false, priority:newPri, category:newCat, dueDate:newDue }]);
+    setNewText(""); setNewPri("medium"); setNewCat(""); setNewDue(""); setShowForm(false);
+  };
+  const toggle = id => setTasks(p => p.map(t => t.id===id ? {...t, done:!t.done} : t));
+  const del = id => setTasks(p => p.filter(t => t.id!==id));
+  const edit = (id, u) => setTasks(p => p.map(t => t.id===id ? {...t,...u} : t));
+  const addCat = () => {
+    if (newCatIn.trim() && !cats.includes(newCatIn.trim())) setCats(p => [...p, newCatIn.trim()]);
+    setNewCatIn(""); setShowCatIn(false);
+  };
+
+  const filtered = tasks.filter(t => {
+    if (fCat!=="全部" && t.category!==fCat) return false;
+    if (fPri!=="all" && t.priority!==fPri) return false;
+    if (fStat==="active" && t.done) return false;
+    if (fStat==="done" && !t.done) return false;
+    if (fStat==="overdue" && (!t.dueDate || daysUntil(t.dueDate)>=0 || t.done)) return false;
+    if (search && !t.text.toLowerCase().includes(search.toLowerCase())) return false;
+    return true;
+  });
+
+  const sorted = [...filtered].sort((a,b) => {
+    if (a.done!==b.done) return a.done?1:-1;
+    const pi = {high:0,medium:1,low:2};
+    if (pi[a.priority]!==pi[b.priority]) return pi[a.priority]-pi[b.priority];
+    if (a.dueDate && b.dueDate) return a.dueDate.localeCompare(b.dueDate);
+    if (a.dueDate) return -1; if (b.dueDate) return 1;
+    return b.id - a.id;
+  });
+
+  const total = tasks.length;
+  const doneN = tasks.filter(t=>t.done).length;
+  const overdueN = tasks.filter(t=>!t.done && t.dueDate && daysUntil(t.dueDate)<0).length;
+  const todayN = tasks.filter(t=>!t.done && t.dueDate && t.dueDate===todayStr()).length;
+
+  const sel = { fontSize:13, padding:"6px 10px", borderRadius:6, border:`1px solid ${C.bdr}`, background:C.card, color:C.txt, outline:"none", cursor:"pointer" };
+
+  return (
+    <div style={{ minHeight:"100vh", background:C.bg }}>
+      <div style={{ maxWidth:720, margin:"0 auto", padding:"32px 20px" }}>
+        {/* Header */}
+        <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:28 }}>
+          <div>
+            <h1 style={{ fontSize:24, fontWeight:700, color:C.txt }}>待办管理</h1>
+            <p style={{ fontSize:13, color:C.txt2, marginTop:4 }}>
+              {new Date().toLocaleDateString("zh-CN",{year:"numeric",month:"long",day:"numeric",weekday:"long"})}
+            </p>
+          </div>
+          <button onClick={() => setShowForm(true)} style={{
+            padding:"10px 20px", background:C.pri, color:"#fff", border:"none", borderRadius:8,
+            fontSize:14, fontWeight:600, cursor:"pointer", transition:"background .15s"
+          }} onMouseEnter={e=>e.currentTarget.style.background=C.priL} onMouseLeave={e=>e.currentTarget.style.background=C.pri}>
+            + 新任务
+          </button>
+        </div>
+
+        {/* Stats */}
+        <div style={{ display:"flex", gap:12, marginBottom:24, flexWrap:"wrap" }}>
+          <StatCard label="总任务" value={total} />
+          <StatCard label="已完成" value={doneN} accent={C.green} />
+          <StatCard label="今日到期" value={todayN} accent="#D97706" />
+          <StatCard label="已逾期" value={overdueN} accent={C.red} />
+        </div>
+
+        {/* Add Form */}
+        {showForm && (
+          <div style={{ background:C.card, borderRadius:10, border:`1px solid ${C.priL}`, padding:20, marginBottom:20, boxShadow:"0 4px 12px rgba(30,64,175,.08)" }}>
+            <input ref={inputRef} value={newText} onChange={e=>setNewText(e.target.value)} onKeyDown={e=>e.key==="Enter"&&addTask()}
+              placeholder="输入任务内容..." style={{ width:"100%", fontSize:15, padding:"10px 12px", border:`1px solid ${C.bdr}`, borderRadius:6, outline:"none", boxSizing:"border-box", fontFamily:"inherit" }} />
+            <div style={{ display:"flex", gap:10, marginTop:12, flexWrap:"wrap", alignItems:"center" }}>
+              <select value={newPri} onChange={e=>setNewPri(e.target.value)} style={sel}>
+                {PRIORITIES.map(p => <option key={p.value} value={p.value}>{p.label}优先级</option>)}
+              </select>
+              <select value={newCat} onChange={e=>setNewCat(e.target.value)} style={sel}>
+                <option value="">无分类</option>
+                {cats.map(c => <option key={c} value={c}>{c}</option>)}
+              </select>
+              <input type="date" value={newDue} onChange={e=>setNewDue(e.target.value)} style={{...sel, minWidth:140}} />
+              <div style={{ flex:1 }} />
+              <button onClick={()=>setShowForm(false)} style={{ padding:"8px 16px", background:"transparent", border:`1px solid ${C.bdr}`, borderRadius:6, fontSize:13, cursor:"pointer", color:C.txt2 }}>取消</button>
+              <button onClick={addTask} style={{ padding:"8px 20px", background:C.pri, color:"#fff", border:"none", borderRadius:6, fontSize:13, fontWeight:600, cursor:"pointer" }}>添加</button>
+            </div>
+          </div>
+        )}
+
+        {/* Filters */}
+        <div style={{ display:"flex", gap:10, marginBottom:16, flexWrap:"wrap", alignItems:"center" }}>
+          <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="搜索任务..."
+            style={{ flex:"1 1 180px", fontSize:13, padding:"8px 12px", borderRadius:6, border:`1px solid ${C.bdr}`, outline:"none", fontFamily:"inherit" }} />
+          <select value={fStat} onChange={e=>setFStat(e.target.value)} style={sel}>
+            <option value="all">全部状态</option><option value="active">进行中</option><option value="done">已完成</option><option value="overdue">已逾期</option>
+          </select>
+          <select value={fPri} onChange={e=>setFPri(e.target.value)} style={sel}>
+            <option value="all">全部优先级</option><option value="high">高</option><option value="medium">中</option><option value="low">低</option>
+          </select>
+        </div>
+
+        {/* Category chips */}
+        <div style={{ display:"flex", gap:6, marginBottom:20, flexWrap:"wrap", alignItems:"center" }}>
+          <span onClick={()=>setFCat("全部")} style={{
+            fontSize:12, padding:"4px 12px", borderRadius:16, cursor:"pointer", fontWeight:500, transition:"all .15s",
+            background:fCat==="全部"?C.pri:C.priBg, color:fCat==="全部"?"#fff":C.pri
+          }}>全部</span>
+          {cats.map(c => (
+            <span key={c} onClick={()=>setFCat(fCat===c?"全部":c)} style={{
+              fontSize:12, padding:"4px 12px", borderRadius:16, cursor:"pointer", fontWeight:500, transition:"all .15s",
+              background:fCat===c?C.pri:C.priBg, color:fCat===c?"#fff":C.pri
+            }}>{c}</span>
+          ))}
+          {showCatIn ? (
+            <span style={{ display:"inline-flex", gap:4, alignItems:"center" }}>
+              <input value={newCatIn} onChange={e=>setNewCatIn(e.target.value)} onKeyDown={e=>e.key==="Enter"&&addCat()}
+                placeholder="新分类" autoFocus style={{ fontSize:12, padding:"4px 8px", borderRadius:4, border:`1px solid ${C.bdr}`, outline:"none", width:72 }} />
+              <button onClick={addCat} style={{ fontSize:12, padding:"4px 8px", background:C.pri, color:"#fff", border:"none", borderRadius:4, cursor:"pointer" }}>确定</button>
+            </span>
+          ) : (
+            <span onClick={()=>setShowCatIn(true)} style={{ fontSize:12, padding:"4px 12px", borderRadius:16, background:"#F1F5F9", color:C.txt2, cursor:"pointer", border:`1px dashed ${C.bdrH}` }}>+ 新分类</span>
+          )}
+        </div>
+
+        {/* Task List */}
+        <div style={{ display:"flex", flexDirection:"column", gap:8 }}>
+          {sorted.length === 0 ? (
+            <div style={{ textAlign:"center", padding:48, color:C.txt2 }}>
+              <div style={{ fontSize:40, marginBottom:12 }}>✓</div>
+              <div style={{ fontSize:15 }}>{tasks.length===0?"还没有任务，点击「新任务」开始吧":"没有匹配的任务"}</div>
+            </div>
+          ) : sorted.map(t => <TaskItem key={t.id} task={t} onToggle={toggle} onDelete={del} onEdit={edit} />)}
+        </div>
+
+        {/* Footer */}
+        {tasks.length > 0 && (
+          <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginTop:20, paddingTop:16, borderTop:`1px solid ${C.bdr}` }}>
+            <span style={{ fontSize:12, color:C.txt2 }}>共 {filtered.length} 项{(fCat!=="全部"||fPri!=="all"||fStat!=="all")?" (已筛选)":""}</span>
+            {doneN > 0 && <button onClick={()=>setTasks(p=>p.filter(t=>!t.done))}
+              style={{ fontSize:12, color:C.txt2, background:"transparent", border:"none", cursor:"pointer", textDecoration:"underline" }}>
+              清除已完成 ({doneN})
+            </button>}
+          </div>
+        )}
+        <p style={{ textAlign:"center", fontSize:11, color:"#CBD5E1", marginTop:32 }}>双击任务可编辑 · 数据自动保存在浏览器中</p>
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
